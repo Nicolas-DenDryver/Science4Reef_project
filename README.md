@@ -20,14 +20,15 @@ The project is organized as follows:
 
 ```text
 ├── src/
-│   ├── 1_Fonctions_modele.R        # Fundamental functions (survival, growth, recruitment, projections)
-│   ├── 2_Param_Scenarios.R         # Scenario parameterization and population initialization
-│   ├── 2_Param_Scenarios_bis.R     # Scenario parameterization with a different connectivity structure
-│   ├── 3_Simulations_x100.R        # Execution of serial stochastic simulations (x100 simulations)
-│   └── 4_graphiques.R              # Generation of plots (colorblind-friendly) and mixed models (lmer)
-├── Resultats_Globaux/              # Storage folder for global data tables
-├── Resultats_Par_Frequence/        # Graphical outputs and statistics by disturbance regime
-├── Licence                         # GNU Affero General Public License v3.0
+│   ├── 1_Fonctions_modele.R                    # Fundamental functions (survival, growth, recruitment, projections)
+│   ├── 2_Param_Scenarios_centralized.R         # Scenario parameterization and population initialization with a centralized connectivity architecture
+│   ├── 2_Param_Scenarios_linear.R              # Scenario parameterization and population initialization with a linear connectivity architecture
+│   ├── 2_Param_Scenarios_modular.R             # Scenario parameterization and population initialization with a modular connectivity architecture
+│   ├── 3_Simulations_x100.R                    # Execution of serial stochastic simulations (x100 simulations)
+│   └── 4_graphiques.R                          # Generation of plots (colorblind-friendly) and mixed models (lmer)
+├── Resultats_Globaux/                          # Storage folder for global data tables
+├── Resultats_Par_Frequence/                    # Graphical outputs and statistics by disturbance regime
+├── Licence                                     # GNU Affero General Public License v3.0
 └── README.md
 
 ```
@@ -47,21 +48,7 @@ install.packages(c("dplyr", "tidyr", "stringr", "ggplot2", "patchwork", "cowplot
 
 ## Usage Guide
 
-To reproduce the study's simulations and figures, execute the scripts as follow:
-
-```R
-# 1. Load mathematical core functions
-source("1_Fonctions_modele.R")
-
-# 2. Initialize scenarios and environmental parameters
-source("2_Param_Scenarios.R")
-
-# 3. Run parallel stochastic simulations (100 iterations per scenario)
-source("3_Simulations_x100.R")
-
-# 4. Perform statistical analyses and generate paper figures
-source("4_graphiques.R")
-```
+To reproduce the study's simulations and figures, execute the script "codes_exe" with the connectivity architecture wanted uncommented.
 
 ---
 

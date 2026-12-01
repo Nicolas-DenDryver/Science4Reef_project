@@ -1,5 +1,9 @@
+print(paste("=================================================="))
+print(paste("Simulations et sauvegarde des scénarios", network))
+print(paste("=================================================="))
+
 # ============================================================================
-# EXÉCUTION, VISUALISATION ET SAUVEGARDE DES SCÉNARIOS 
+# EXÉCUTION ET SAUVEGARDE DES SCÉNARIOS 
 # ============================================================================
 library(parallel)
 library(ggplot2)
@@ -31,9 +35,10 @@ surface_totale_max <- sum(surface_max)
 # ============================================================================
 # 1. LANCEMENT DE TOUTES LES SIMULATIONS POUR TOUS LES SCÉNARIOS
 # ============================================================================
-nb_simu <- 100
+nb_simu <- 5
 nb_cores <- 16 
 tous_les_resultats <- list()
+tous_les_evenements <- list()
 
 for (scenar in 1:length(scenarios)) {
   
@@ -41,10 +46,10 @@ for (scenar in 1:length(scenarios)) {
   print(paste("=================================================="))
   print(paste("SIMULATION DU SCÉNARIO :", nom_scenario_actuel))
   print(paste("=================================================="))
-
+  
   res_parallele <- mclapply(1:nb_simu, function(simu) {
     print(paste("Lancement de le simu", simu))
-
+    
     # 1. Simulation classique
     res_classique <- executer_projection_temporelle(
       annees = annees, burn_in = burn_in,
@@ -84,7 +89,7 @@ for (scenar in 1:length(scenarios)) {
   resultats_simulation_progressive <- lapply(res_parallele, function(x) x$progressive)
   
   print("Extraction des résultats...")
-
+  
   # --- EXTRACTION CLASSIQUE ---
   total_rows <- nb_simu * length(freq_blanchissement) * annees
   res_list <- vector("list", total_rows)
@@ -96,6 +101,11 @@ for (scenar in 1:length(scenarios)) {
     
     for (freq_b in seq_along(freq_blanchissement)) {
       freq_name <- noms_frequences[freq_b]
+      df_ev <- episodes_simu[[freq_b]]$evenement_blanchissement
+      df_srv <- episodes_simu[[freq_b]]$taux_survie_blanchissement
+      df_fec <- episodes_simu[[freq_b]]$effet_blanchissement_fecondation
+      df_grw <- episodes_simu[[freq_b]]$effet_blanchissement_growth
+      pop_cols <- grep("^Pop", names(df_ev), value = TRUE)
       
       for (t in 1:annees) {
         abondance_totale <- 0
@@ -123,7 +133,11 @@ for (scenar in 1:length(scenarios)) {
           Surface_Meta_pct = unname((surface_totale / surface_totale_max) * 100),
           acropora = unname((surface_genre["acropora"] / surface_totale_max) * 100),
           porites = unname((surface_genre["porites"] / surface_totale_max) * 100),
-          pocillopora = unname((surface_genre["pocillopora"] / surface_totale_max) * 100)
+          pocillopora = unname((surface_genre["pocillopora"] / surface_totale_max) * 100),
+          Blanchissement = as.integer(sum(as.numeric(df_ev[t, pop_cols]), na.rm = TRUE) > 0),
+          Survie_Blanchissement_Moy = mean(df_srv[t, , length(genres) + 1], na.rm = TRUE),
+          Effet_Fec_Moy = mean(as.numeric(df_fec[t, pop_cols]), na.rm = TRUE),
+          Effet_Croissance_Moy = mean(as.numeric(df_grw[t, pop_cols]), na.rm = TRUE)
         )
         counter <- counter + 1
       }
@@ -138,6 +152,12 @@ for (scenar in 1:length(scenarios)) {
   
   for (simu in 1:nb_simu) {
     traj_simu_prog <- resultats_simulation_progressive[[simu]]$traj_blanchissment
+    ep_prog <- resultats_simulation_progressive[[simu]]$episode_blanchissement
+    df_ev_p <- ep_prog$evenement_blanchissement
+    df_srv_p <- ep_prog$taux_survie_blanchissement
+    df_fec_p <- ep_prog$effet_blanchissement_fecondation
+    df_grw_p <- ep_prog$effet_blanchissement_growth
+    pop_cols_p <- grep("^Pop", names(df_ev_p), value = TRUE)
     
     for (t in 1:annees) {
       abondance_totale <- 0
@@ -165,7 +185,11 @@ for (scenar in 1:length(scenarios)) {
         Surface_Meta_pct = unname((surface_totale / surface_totale_max) * 100),
         acropora = unname((surface_genre["acropora"] / surface_totale_max) * 100),
         porites = unname((surface_genre["porites"] / surface_totale_max) * 100),
-        pocillopora = unname((surface_genre["pocillopora"] / surface_totale_max) * 100)
+        pocillopora = unname((surface_genre["pocillopora"] / surface_totale_max) * 100),
+        Blanchissement = as.integer(sum(as.numeric(df_ev_p[t, pop_cols_p]), na.rm = TRUE) > 0),
+        Survie_Blanchissement_Moy = mean(df_srv_p[t, , length(genres) + 1], na.rm = TRUE),
+        Effet_Fec_Moy = mean(as.numeric(df_fec_p[t, pop_cols_p]), na.rm = TRUE),
+        Effet_Croissance_Moy = mean(as.numeric(df_grw_p[t, pop_cols_p]), na.rm = TRUE)
       )
       counter_prog <- counter_prog + 1
     }
@@ -188,7 +212,7 @@ df_global <- bind_rows(tous_les_resultats) %>%
 # SAUVEGARDE DU GRAND TABLEAU GÉNÉRAL
 # ----------------------------------------------------------------------------
 dir.create("Resultats_Globaux", showWarnings = FALSE, recursive = TRUE)
-chemin_tableau_global <- "Resultats_Globaux/Tableau_Global_Tous_Scenarios.csv"
+chemin_tableau_global <- paste0("Resultats_Globaux/Tableau_Global_Tous_Scenarios_", network, ".csv")
 write.csv(df_global, file = chemin_tableau_global, row.names = FALSE)
 print(paste("Grand tableau général sauvegardé dans :", chemin_tableau_global))
 

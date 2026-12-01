@@ -1,3 +1,8 @@
+
+print(paste("=================================================="))
+print("Chargement des fonctions")
+print(paste("=================================================="))
+
 # ============================================================================
 # Chargement des bibliothèques
 # ============================================================================
@@ -50,20 +55,21 @@ croissance_potentielle <- function(z, perte, dr) {
 }
 
 construire_matrice_croissance <- function(z, mesh, L, U, dz,
-                                          perte, dr, g_sd,
+                                          perte, dr,
                                           surface_totale_occupee, surface_max) {
   G <- matrix(0, nrow = mesh, ncol = mesh)
   competition <- min(1, surface_totale_occupee / surface_max)
   
   for (i in 1:mesh) {
     mu_theorique <- croissance_potentielle(z[i], perte, dr)
+    g_sd <- 0.1*mu_theorique
     col_theorique <- pnorm(z + dz/2, mean = mu_theorique, sd = g_sd) - 
       pnorm(z - dz/2, mean = mu_theorique, sd = g_sd)
     col_theorique[mesh] <- col_theorique[mesh] + (1 - pnorm(U, mean = mu_theorique, sd = g_sd))
     col_theorique[1]    <- col_theorique[1] + pnorm(L, mean = mu_theorique, sd = g_sd)
     col_theorique       <- col_theorique / sum(col_theorique)
     
-    col_stase <- dnorm(z, mean = z[i], sd = g_sd * 0.1)
+    col_stase <- dnorm(z, mean = z[i], sd = 0.01)
     col_stase <- col_stase / sum(col_stase)
     
     G[, i] <- (1 - competition) * col_theorique + competition * col_stase
@@ -90,7 +96,7 @@ recrutement_surface_max <- function(pop_source, pop_cible, z, Taille_reelle, fec
   
   surface_dispo <- max(0, surface_max_cible - surface_cible)
   alpha <- (3 * (10^recr_zmean - 1))^2
-  n_max_recrue <- (surface_dispo / alpha)*rnorm(1,mean=1/3,sd=0.05)
+  n_max_recrue <- (surface_dispo / alpha)*rnorm(1,mean=1/3,sd = 0.1 * (1/3))
   
   n_recrues <- min(larves_qui_arrivent, n_max_recrue)
   return(n_recrues * dist_recrues)
@@ -115,33 +121,34 @@ param_scenarios <- function(nb_pop, nb_type1, nb_type2) {
     names(populations)[i] <- paste0("Pop", i)
   }
   
-  # Survie (Correction ici avec nb_type1 et nb_type2)
+  # Survie 
   surv_params <- list()
   for (i in seq_len(nb_type1)) {
-    surv_params <- c(surv_params, list(list(acropora = c(s_z=1, LE=20),  
-                                            porites = c(s_z=1, LE=100),  
-                                            pocillopora = c(s_z=1, LE=30))))
+    surv_params <- c(surv_params, list(list(acropora = c(s_z=0.5, LE=30),  
+                                            porites = c(s_z=0.5, LE=100),  
+                                            pocillopora = c(s_z=0.5, LE=30))))
     names(surv_params)[i] <- paste0("Pop", i, "_type1")
   }
   for (i in seq_len(nb_type2)) {
-    surv_params <- c(surv_params, list(list(acropora = c(s_z=1, LE=15),  
-                                            porites = c(s_z=1, LE=75),  
-                                            pocillopora = c(s_z=1, LE=23.5))))
+    surv_params <- c(surv_params, list(list(acropora = c(s_z=0.5, LE=23.5),  
+                                            porites = c(s_z=0.5, LE=75),  
+                                            pocillopora = c(s_z=0.5, LE=23.5))))
     names(surv_params)[nb_type1 + i] <- paste0("Pop", nb_type1 + i, "_type2")
   }
   
   # Croissance (Correction ici aussi avec nb_type1 et nb_type2)
   grow_params <- list()
   for (i in seq_len(nb_type1)) {
-    grow_params <- c(grow_params, list(list(acropora = c(perte=0.1, dr=5, g_sd=0.1),
-                                            porites = c(perte=0.1, dr=1, g_sd=0.1),
-                                            pocillopora = c(perte=0.1, dr=3, g_sd=0.1))))
+    grow_params <- c(grow_params, list(list(acropora = c(perte=0.1, dr=5.5),
+                                            porites = c(perte=0.1, dr=1),
+                                            pocillopora = c(perte=0.1, dr=3.5))))
     names(grow_params)[i] <- paste0("Pop", i, "_type1")
   }
   for (i in seq_len(nb_type2)) {
-    grow_params <- c(grow_params, list(list(acropora = c(perte=0.1, dr=5*(2/3), g_sd=0.1),
+    grow_params <- c(grow_params, list(list(acropora = c(perte=0.1, dr=5.5*(2/3), g_sd=0.1),
                                             porites = c(perte=0.1, dr=1*(2/3), g_sd=0.1),
-                                            pocillopora = c(perte=0.15, dr=3*(2/3), g_sd=0.1))))
+                                            pocillopora = c(perte=0.15, dr=3.5
+                                                            *(2/3), g_sd=0.1))))
     names(grow_params)[nb_type1 + i] <- paste0("Pop", nb_type1 + i, "_type2")
   }
   
@@ -152,474 +159,1014 @@ param_scenarios <- function(nb_pop, nb_type1, nb_type2) {
   ))
 }
 
+
 # ============================================================================
 # 3. FONCTION PRINCIPALE FREQUENCE CONSTANTE (AVEC BURN-IN)
+#    + SUIVI DU RECRUTEMENT ET DES FACTEURS DE SURVIE PAR GENRE
 # ============================================================================
-executer_projection_temporelle <- function(annees = 50, 
-                                           burn_in = 30, 
-                                           freq_blanchissement, 
-                                           populations, 
-                                           surv_params, 
+
+executer_projection_temporelle <- function(annees = 50,
+                                           burn_in = 30,
+                                           freq_blanchissement,
+                                           populations,
+                                           surv_params,
                                            grow_params,
                                            recru_params,
-                                           surface_max, 
-                                           Taille_reelle, 
-                                           z, mesh, L, U, dz, 
+                                           surface_max,
+                                           Taille_reelle,
+                                           z, mesh, L, U, dz,
                                            c_matrix, fec_base, prop_fixation,
-                                           param_surv_blanchissement, 
+                                           param_surv_blanchissement,
                                            prop_fec_params,
                                            prop_growth_params,
-                                           genres, seed = 42) {
+                                           genres,
+                                           seed = 42) {
   
   annees_totales <- burn_in + annees
+  
   traj_blanchissment <- list()
   episode_blanchissement <- list()
+  survie_genres <- list()
+  recrutements <- list()
   
+  # ========================================================================
+  # INITIALISATION DES TABLEAUX DE SUIVI
+  # ========================================================================
   for (freq_b in 1:length(freq_blanchissement)) {
-    freq <- freq_blanchissement[freq_b]  
+    
+    freq <- freq_blanchissement[freq_b]
     set.seed(seed)
     
     df_blanchissement <- data.frame(année = 1:annees_totales)
-    df_surv_blanchissement <- data.frame(année = 1:annees_totales)
     df_prop_fec <- data.frame(année = 1:annees_totales)
     df_prop_growth <- data.frame(année = 1:annees_totales)
     
-    for(p in 1:length(populations)) {
+    for (p in 1:length(populations)) {
       df_blanchissement[[paste0("Pop", p)]] <- 0
-      df_surv_blanchissement[[paste0("Pop", p)]] <- 1
       df_prop_fec[[paste0("Pop", p)]] <- 1
       df_prop_growth[[paste0("Pop", p)]] <- 1
     }
     
+    df_surv_genres <- array(
+      1,
+      dim = c(
+        annees_totales,
+        length(populations),
+        length(genres) + 1
+      )
+    )
+    
+    # Recrutement local
+    recrutement_local <- array(
+      0,
+      dim = c(
+        annees_totales,
+        length(populations),
+        length(genres)
+      )
+    )
+    
+    # Recrutement externe total
+    recrutement_externe <- array(
+      0,
+      dim = c(
+        annees_totales,
+        length(populations),
+        length(genres)
+      )
+    )
+    
+    # Origine du recrutement externe
+    # Dimensions : année x communauté cible x genre x communauté source
+    
+    recrutement_par_source <- array(
+      0,
+      dim = c(
+        annees_totales,
+        length(populations),
+        length(genres),
+        length(populations)
+      )
+    )
+    
+    # ========================================================================
+    # INITIALISATION DES TRAJECTOIRES
+    # ========================================================================
+    
     traj <- list()
+    
     for (i in 1:length(populations)) {
       traj[[i]] <- list()
+      
       for (g in 1:length(genres)) {
-        traj[[i]][[g]] <- matrix(NA, nrow = annees_totales, ncol = mesh)
-        traj[[i]][[g]][1, ] <- populations[[i]][[g]] 
+        traj[[i]][[g]] <- matrix(
+          NA,
+          nrow = annees_totales,
+          ncol = mesh
+        )
+        
+        traj[[i]][[g]][1, ] <- populations[[i]][[g]]
       }
     }
     
+    # ========================================================================
+    # BOUCLE TEMPORELLE
+    # ========================================================================
+    
     for (t in 2:annees_totales) {
+      
       # --- Définition de la fréquence effective (0 pendant le burn-in) ---
       freq_effective <- if (t <= burn_in) 0 else freq
       
       if (runif(1) < freq_effective) {
         blanchissement <- 1
-      }else{
+      } else {
         blanchissement <- 0
       }
       
       for (i in 1:length(populations)) {
+        
         # --- Tirage dynamique des facteurs de blanchissement ---
         if (blanchissement == 1) {
+          
           facteur_blanchiment <- sapply(1:length(genres), function(g) {
-            rtruncnorm(n = 1, a = 0.0001, b = 1,
-                       mean = param_surv_blanchissement[[g]][1],
-                       sd = param_surv_blanchissement[[g]][2])
+            rtruncnorm(
+              n = 1,
+              a = 0.0001,
+              b = 1,
+              mean = param_surv_blanchissement[[g]][1],
+              sd = 0.1 * param_surv_blanchissement[[g]][1]
+            )
           })
-          prop_fec <- rnorm(1, mean = prop_fec_params[1], sd = 0.01)
-          prop_growth <- rnorm(1, mean = prop_growth_params[1], sd = 0.01)
+          
+          prop_fec <- rnorm(
+            1,
+            mean = prop_fec_params[1],
+            sd = 0.1 * prop_fec_params[1]
+          )
+          
+          prop_growth <- rnorm(
+            1,
+            mean = prop_growth_params[1],
+            sd = 0.1 * prop_growth_params[1]
+          )
+          
         } else {
-          facteur_blanchiment <- rep(1, length(genres)) 
+          
+          facteur_blanchiment <- rep(1, length(genres))
           prop_fec <- 1
           prop_growth <- 1
-        } 
+        }
         
+        # --------------------------------------------------------------------
         # Effets retardés post-blanchissement
+        # --------------------------------------------------------------------
+        
         if (t > 1) {
-          if (df_surv_blanchissement[t-1, i + 1] < 1) {
-            prop_fec <- prop_fec * rnorm(1, mean = prop_fec_params[2], sd = 0.01)
-            prop_growth <- prop_growth * rnorm(1, mean = prop_growth_params[2], sd = 0.01)
+          if (df_surv_genres[t - 1, i, length(genres) + 1] < 1) {
+            
+            prop_fec <- prop_fec * rnorm(
+              1,
+              mean = prop_fec_params[2],
+              sd = 0.1 * prop_fec_params[2]
+            )
+            
+            prop_growth <- prop_growth * rnorm(
+              1,
+              mean = prop_growth_params[2],
+              sd = 0.1 * prop_growth_params[2]
+            )
           }
         }
+        
         if (t > 2) {
-          if (df_surv_blanchissement[t-2, i + 1] < 1) {
-            prop_fec <- prop_fec * rnorm(1, mean = prop_fec_params[3], sd = 0.01)
-            prop_growth <- prop_growth * rnorm(1, mean = prop_growth_params[3], sd = 0.01)
-          }
-        }
-        if (t > 3) {
-          if (df_surv_blanchissement[t-3, i + 1] < 1) {
-            prop_fec <- prop_fec * rnorm(1, mean = prop_fec_params[4], sd = 0.01)
-            prop_growth <- prop_growth * rnorm(1, mean = prop_growth_params[4], sd = 0.01)
+          if (df_surv_genres[t - 2, i, length(genres) + 1] < 1) {
+            
+            prop_fec <- prop_fec * rnorm(
+              1,
+              mean = prop_fec_params[3],
+              sd = 0.1 * prop_fec_params[3]
+            )
+            
+            prop_growth <- prop_growth * rnorm(
+              1,
+              mean = prop_growth_params[3],
+              sd = 0.1 * prop_growth_params[3]
+            )
           }
         }
         
         df_blanchissement[t, i + 1] <- blanchissement
-        df_surv_blanchissement[t, i + 1] <- mean(facteur_blanchiment)
+        
         df_prop_fec[t, i + 1] <- prop_fec
         df_prop_growth[t, i + 1] <- prop_growth
+
+        df_surv_genres[t, i, 1:length(genres)] <- facteur_blanchiment
+        df_surv_genres[t, i, length(genres) + 1] <- mean(facteur_blanchiment)
+        
+        # ====================================================================
+        # SURVIE
+        # ====================================================================
         
         for (g in 1:length(genres)) {
-          ## Survie
-          survies <- calc_survie(z = z,
-                                 LE = rnorm(1, mean = surv_params[[i]][[g]][["LE"]], sd = 1),
-                                 s_z = surv_params[[i]][[g]][["s_z"]])
           
-          survie_ajustee <- survies * facteur_blanchiment[g] 
-          traj[[i]][[g]][t, ] <- traj[[i]][[g]][t-1, ] * survie_ajustee
+          survies <- calc_survie(
+            z = z,
+            LE = rnorm(
+              1,
+              mean = surv_params[[i]][[g]][["LE"]],
+              sd = 0.1 * surv_params[[i]][[g]][["LE"]]
+            ),
+            s_z = surv_params[[i]][[g]][["s_z"]]
+          )
+          
+          survie_ajustee <- survies * facteur_blanchiment[g]
+          
+          traj[[i]][[g]][t, ] <-
+            traj[[i]][[g]][t - 1, ] * survie_ajustee
         }
         
-        ## Croissance
-        surface_totale_occupee <- sum(sapply(1:length(populations[[i]]), function(genre) {
-          sum(traj[[i]][[genre]][t, ] * Taille_reelle)
-        }))
+        # ====================================================================
+        # CROISSANCE
+        # ====================================================================
+        
+        surface_totale_occupee <- sum(
+          sapply(1:length(populations[[i]]), function(genre) {
+            sum(traj[[i]][[genre]][t, ] * Taille_reelle)
+          })
+        )
         
         for (g in 1:length(genres)) {
+          
           params <- grow_params[[i]][[g]]
           
           G_dyn <- construire_matrice_croissance(
-            z = z, mesh = mesh, L = L, U = U, dz = dz,
-            perte = rnorm(1, mean = params["perte"], sd = 0.01), 
-            dr = rnorm(1, mean = params["dr"], sd = 0.01)*df_prop_growth[t, i + 1], 
-            g_sd = params["g_sd"],
+            z = z,
+            mesh = mesh,
+            L = L,
+            U = U,
+            dz = dz,
+            
+            perte = rnorm(
+              1,
+              mean = params["perte"],
+              sd = 0.1 * params["perte"]
+            ),
+            
+            dr = rnorm(
+              1,
+              mean = params["dr"],
+              sd = 0.1 * params["dr"]
+            ) * df_prop_growth[t, i + 1],
+            
             surface_totale_occupee = surface_totale_occupee,
             surface_max = surface_max[i]
           )
           
-          traj[[i]][[g]][t, ] <- G_dyn %*% traj[[i]][[g]][t, ]
+          traj[[i]][[g]][t, ] <-
+            G_dyn %*% traj[[i]][[g]][t, ]
         }
       }
       
       traj_temp <- traj
       
-      ## Recrutement
+      # ======================================================================
+      # RECRUTEMENT
+      # ======================================================================
+      
       for (i in 1:length(populations)) {
+        
         for (g in 1:length(genres)) {
+          
           params <- recru_params[[g]]
-          dist_recrues <- dnorm(z, mean = params["recr_zmean"], sd = params["recr_zsd"])
+          
+          dist_recrues <- dnorm(
+            z,
+            mean = params["recr_zmean"],
+            sd = params["recr_zsd"]
+          )
+          
           dist_recrues <- dist_recrues / sum(dist_recrues)
+          
           prop_fec_local <- df_prop_fec[t, i + 1]
           
+          # ------------------------------------------------------------------
+          # RECRUTEMENT LOCAL
+          # ------------------------------------------------------------------
+          
           recrut_local <- recrutement_surface_max(
-            pop_source = traj_temp[[i]][[g]][t, ], 
-            pop_cible = traj[[i]][[g]][t, ], 
-            z=z,                 
-            Taille_reelle = Taille_reelle, 
-            fecondite = rnorm(1, mean = params["fec_base"], sd = 5) * prop_fec_local,
-            prop_fixation = rnorm(1, mean = params["prop_fixation"], sd = 0.005),              
-            surface_max_cible = surface_max[i], 
-            coef_dispersion = c_matrix[i, i], 
+            pop_source = traj_temp[[i]][[g]][t, ],
+            pop_cible = traj[[i]][[g]][t, ],
+            z = z,
+            Taille_reelle = Taille_reelle,
+            
+            fecondite = rnorm(
+              1,
+              mean = params["fec_base"],
+              sd = 0.1 * params["fec_base"]
+            ) * prop_fec_local,
+            
+            prop_fixation = rnorm(
+              1,
+              mean = params["prop_fixation"],
+              sd = 0.1 * params["prop_fixation"]
+            ),
+            
+            surface_max_cible = surface_max[i],
+            coef_dispersion = c_matrix[i, i],
             recr_zmean = params["recr_zmean"],
             dist_recrues = dist_recrues,
             taille_maturite = params["taille_maturite"]
           )
-          traj[[i]][[g]][t, ] <- traj[[i]][[g]][t, ] + recrut_local
+          
+          traj[[i]][[g]][t, ] <-
+            traj[[i]][[g]][t, ] + recrut_local
+          
+          # Enregistrement du recrutement local
+          recrutement_local[t, i, g] <- sum(recrut_local)
+          
+          # ------------------------------------------------------------------
+          # RECRUTEMENT EXTERNE
+          # ------------------------------------------------------------------
           
           for (j in 1:length(populations)) {
+            
             if (i != j && c_matrix[j, i] > 0) {
+              
               prop_fec_source <- df_prop_fec[t, j + 1]
               
               recrut_externe <- recrutement_surface_max(
-                pop_source = traj_temp[[j]][[g]][t, ], 
+                pop_source = traj_temp[[j]][[g]][t, ],
                 pop_cible = traj[[i]][[g]][t, ],
-                z=z,
-                Taille_reelle = Taille_reelle, 
-                fecondite = rnorm(1, mean = params["fec_base"], sd = 5) * prop_fec_source, 
-                prop_fixation = rnorm(1, mean = params["prop_fixation"], sd = 0.005),          
-                surface_max_cible = surface_max[i], 
-                coef_dispersion = c_matrix[j, i], 
+                z = z,
+                Taille_reelle = Taille_reelle,
+                
+                fecondite = rnorm(
+                  1,
+                  mean = params["fec_base"],
+                  sd = 0.1 * params["fec_base"]
+                ) * prop_fec_source,
+                
+                prop_fixation = rnorm(
+                  1,
+                  mean = params["prop_fixation"],
+                  sd = 0.1 * params["prop_fixation"]
+                ),
+                
+                surface_max_cible = surface_max[i],
+                coef_dispersion = c_matrix[j, i],
                 recr_zmean = params["recr_zmean"],
                 dist_recrues = dist_recrues,
                 taille_maturite = params["taille_maturite"]
               )
-              traj[[i]][[g]][t, ] <- traj[[i]][[g]][t, ] + recrut_externe
+              
+              traj[[i]][[g]][t, ] <-
+                traj[[i]][[g]][t, ] + recrut_externe
+              
+              # Enregistrement du recrutement externe total
+              recrutement_externe[t, i, g] <-
+                recrutement_externe[t, i, g] + sum(recrut_externe)
+              
+              # Enregistrement de la communauté source
+              recrutement_par_source[t, i, g, j] <-
+                sum(recrut_externe)
             }
           }
+          
           traj[[i]][[g]][t, ][traj[[i]][[g]][t, ] < 0] <- 0
         }
       }
       
-      # Plafond strict : Mortalité par compétition spatiale
+      # ======================================================================
+      # PLAFOND STRICT : MORTALITE PAR COMPETITION SPATIALE
+      # ======================================================================
+      
       for (i in 1:length(populations)) {
-        surface_finale <- sum(sapply(1:length(genres), function(g) {
-          sum(traj[[i]][[g]][t, ] * Taille_reelle)
-        }))
-        
+        surface_finale <- sum(
+          sapply(1:length(genres), function(g) {
+            sum(traj[[i]][[g]][t, ] * Taille_reelle)
+          })
+        )
         if (surface_finale > surface_max[i]) {
           ratio_ajustement <- surface_max[i] / surface_finale
           for (g in 1:length(genres)) {
-            traj[[i]][[g]][t, ] <- traj[[i]][[g]][t, ] * ratio_ajustement
+            traj[[i]][[g]][t, ] <-
+              traj[[i]][[g]][t, ] * ratio_ajustement
           }
         }
       }
     }
     
-    # --- Extraction uniquement des années post-burn-in ---
+    # ========================================================================
+    # EXTRACTION UNIQUEMENT DES ANNEES POST-BURN-IN
+    # ========================================================================
+    
     idx_post_burnin <- (burn_in + 1):annees_totales
     
     traj_filtre <- list()
+    
     for (i in 1:length(populations)) {
       traj_filtre[[i]] <- list()
+      
       for (g in 1:length(genres)) {
-        traj_filtre[[i]][[g]] <- traj[[i]][[g]][idx_post_burnin, ]
+        traj_filtre[[i]][[g]] <-
+          traj[[i]][[g]][idx_post_burnin, ]
       }
     }
     
     df_blanchissement_f <- df_blanchissement[idx_post_burnin, ]
-    df_surv_blanchissement_f <- df_surv_blanchissement[idx_post_burnin, ]
     df_prop_fec_f <- df_prop_fec[idx_post_burnin, ]
     df_prop_growth_f <- df_prop_growth[idx_post_burnin, ]
     
     df_blanchissement_f$année <- 1:annees
-    df_surv_blanchissement_f$année <- 1:annees
     df_prop_fec_f$année <- 1:annees
     df_prop_growth_f$année <- 1:annees
     
+    # ========================================================================
+    # EXTRACTION DES NOUVEAUX INDICATEURS POST-BURN-IN
+    # ========================================================================
+    
+    df_surv_genres_f <- df_surv_genres[
+      idx_post_burnin, , ,
+      drop = FALSE
+    ]
+    
+    recrutement_local_f <- recrutement_local[
+      idx_post_burnin, , ,
+      drop = FALSE
+    ]
+    
+    recrutement_externe_f <- recrutement_externe[
+      idx_post_burnin, , ,
+      drop = FALSE
+    ]
+    
+    recrutement_par_source_f <- recrutement_par_source[
+      idx_post_burnin, , , ,
+      drop = FALSE
+    ]
+    
+    # ========================================================================
+    # STOCKAGE DES RESULTATS
+    # ========================================================================
+    
     traj_blanchissment[[freq_b]] <- traj_filtre
+    
     episode_blanchissement[[freq_b]] <- list(
-      "evenement_blanchissement" = df_blanchissement_f,
-      "taux_survie_blanchissement" = df_surv_blanchissement_f,
-      "effet_blanchissement_fecondation" = df_prop_fec_f,
-      "effet_blanchissement_growth" = df_prop_growth_f
+      evenement_blanchissement = df_blanchissement_f,
+      taux_survie_blanchissement = df_surv_genres_f,
+      effet_blanchissement_fecondation = df_prop_fec_f,
+      effet_blanchissement_growth = df_prop_growth_f
+    )
+    
+    # Stockage des facteurs de survie par genre
+    survie_genres[[freq_b]] <- df_surv_genres_f
+    
+    # Stockage des recrutements
+    recrutements[[freq_b]] <- list(
+      local = recrutement_local_f,
+      externe = recrutement_externe_f,
+      par_source = recrutement_par_source_f
     )
   }
   
   return(list(
     traj_blanchissment = traj_blanchissment,
-    episode_blanchissement = episode_blanchissement
+    episode_blanchissement = episode_blanchissement,
+    survie_genres = survie_genres,
+    recrutements = recrutements
   ))
 }
 
 
+
+
+
 # ============================================================================
 # 4. FONCTION PRINCIPALE FREQUENCE PROGRESSIVE (AVEC BURN-IN)
+#    + SUIVI DU RECRUTEMENT ET DES FACTEURS DE SURVIE PAR GENRE
 # ============================================================================
-executer_projection_temporelle_progressif <- function(annees = 50, 
-                                                      burn_in = 30, 
-                                                      freq_blanchissement_vec, 
-                                                      moyenne_int, 
-                                                      populations, 
-                                                      surv_params, 
+
+executer_projection_temporelle_progressif <- function(annees = 50,
+                                                      burn_in = 30,
+                                                      freq_blanchissement_vec,
+                                                      moyenne_int,
+                                                      populations,
+                                                      surv_params,
                                                       grow_params,
                                                       recru_params,
-                                                      surface_max, 
-                                                      Taille_reelle, 
-                                                      z, mesh, L, U, dz, 
+                                                      surface_max,
+                                                      Taille_reelle,
+                                                      z, mesh, L, U, dz,
                                                       c_matrix, fec_base,
                                                       prop_fixation,
                                                       param_surv_blanchissement,
                                                       prop_fec_params,
                                                       prop_growth_params,
-                                                      genres, seed = 42) {
+                                                      genres,
+                                                      seed = 42) {
   
   annees_totales <- burn_in + annees
+  
   traj_blanchissment <- list()
   episode_blanchissement <- list()
+  recrutements <- list()
   
   set.seed(seed)
   
+  # Copie locale des paramètres de survie au blanchissement
   param_surv_local <- param_surv_blanchissement
+  
+  # ========================================================================
+  # INITIALISATION DES TABLEAUX DE SUIVI
+  # ========================================================================
+  
   df_blanchissement <- data.frame(année = 1:annees_totales)
-  df_surv_blanchissement <- data.frame(année = 1:annees_totales)
   df_prop_fec <- data.frame(année = 1:annees_totales)
   df_prop_growth <- data.frame(année = 1:annees_totales)
   
-  for(p in 1:length(populations)) {
+  for (p in 1:length(populations)) {
     df_blanchissement[[paste0("Pop", p)]] <- 0
-    df_surv_blanchissement[[paste0("Pop", p)]] <- 1
     df_prop_fec[[paste0("Pop", p)]] <- 1
     df_prop_growth[[paste0("Pop", p)]] <- 1
   }
   
+  # Facteurs de survie par communauté et par genre,
+  # avec une dimension supplémentaire pour la moyenne.
+  #
+  # Dimensions : année x communauté x (genres + moyenne)
+  #
+  # La dernière position correspond à la moyenne des facteurs
+  # de survie des différents genres.
+  
+  df_surv_genres <- array(
+    1,
+    dim = c(
+      annees_totales,
+      length(populations),
+      length(genres) + 1
+    )
+  )
+  
+  # Recrutement local
+  # Dimensions : année x communauté x genre
+  
+  recrutement_local <- array(
+    0,
+    dim = c(
+      annees_totales,
+      length(populations),
+      length(genres)
+    )
+  )
+  
+  # Recrutement externe total
+  # Dimensions : année x communauté cible x genre
+  
+  recrutement_externe <- array(
+    0,
+    dim = c(
+      annees_totales,
+      length(populations),
+      length(genres)
+    )
+  )
+  
+  # Origine du recrutement externe
+  # Dimensions : année x communauté cible x genre x communauté source
+  
+  recrutement_par_source <- array(
+    0,
+    dim = c(
+      annees_totales,
+      length(populations),
+      length(genres),
+      length(populations)
+    )
+  )
+  
+  # ========================================================================
+  # INITIALISATION DES TRAJECTOIRES
+  # ========================================================================
+  
   traj <- list()
+  
   for (i in 1:length(populations)) {
     traj[[i]] <- list()
+    
     for (g in 1:length(genres)) {
-      traj[[i]][[g]] <- matrix(NA, nrow = annees_totales, ncol = mesh)
-      traj[[i]][[g]][1, ] <- populations[[i]][[g]] 
+      traj[[i]][[g]] <- matrix(
+        NA,
+        nrow = annees_totales,
+        ncol = mesh
+      )
+      
+      traj[[i]][[g]][1, ] <- populations[[i]][[g]]
     }
   }
   
+  # ========================================================================
+  # BOUCLE TEMPORELLE
+  # ========================================================================
+  
   for (t in 2:annees_totales) {
-    # --- Indexation temporelle post-burn-in ---
+    
+    # ----------------------------------------------------------------------
+    # Indexation temporelle post-burn-in
+    # ----------------------------------------------------------------------
+    
     if (t <= burn_in) {
+      
       freq_effective <- 0
-      param_surv_local[[1]][1] <- moyenne_int[[1]][1]
-      param_surv_local[[2]][1] <- moyenne_int[[2]][1]
-      param_surv_local[[3]][1] <- moyenne_int[[3]][1]
+      
+      for (g in 1:length(genres)) {
+        param_surv_local[[g]][1] <- moyenne_int[[g]][1]
+      }
+      
     } else {
+      
       t_post <- t - burn_in
+      
       freq_effective <- freq_blanchissement_vec[t_post]
-      param_surv_local[[1]][1] <- moyenne_int[[1]][t_post]
-      param_surv_local[[2]][1] <- moyenne_int[[2]][t_post]
-      param_surv_local[[3]][1] <- moyenne_int[[3]][t_post]
+      
+      for (g in 1:length(genres)) {
+        param_surv_local[[g]][1] <- moyenne_int[[g]][t_post]
+      }
     }
+    
+    # Tirage unique de l'occurrence du blanchissement pour l'ensemble
+    # des communautés : les événements restent synchrones.
     
     if (runif(1) < freq_effective) {
       blanchissement <- 1
-    }else{
+    } else {
       blanchissement <- 0
     }
     
+    # ======================================================================
+    # DYNAMIQUE DES COMMUNAUTÉS
+    # ======================================================================
+    
     for (i in 1:length(populations)) {
-      # --- Tirage dynamique des facteurs de blanchissement ---
+      
+      # --------------------------------------------------------------------
+      # Tirage dynamique des facteurs de blanchissement
+      # --------------------------------------------------------------------
+      
       if (blanchissement == 1) {
+        
         facteur_blanchiment <- sapply(1:length(genres), function(g) {
-          rtruncnorm(n = 1, a = 0.0001, b = 1,
-                     mean = param_surv_blanchissement[[g]][1],
-                     sd = param_surv_blanchissement[[g]][2])
+          rtruncnorm(
+            n = 1,
+            a = 0.0001,
+            b = 1,
+            mean = param_surv_local[[g]][1],
+            sd = 0.1 * param_surv_local[[g]][1]
+          )
         })
-        prop_fec <- rnorm(1, mean = prop_fec_params[1], sd = 0.01)
-        prop_growth <- rnorm(1, mean = prop_growth_params[1], sd = 0.01)
+        
+        prop_fec <- rnorm(
+          1,
+          mean = prop_fec_params[1],
+          sd = 0.1 * prop_fec_params[1]
+        )
+        
+        prop_growth <- rnorm(
+          1,
+          mean = prop_growth_params[1],
+          sd = 0.1 * prop_growth_params[1]
+        )
+        
       } else {
-        facteur_blanchiment <- rep(1, length(genres)) 
+        
+        facteur_blanchiment <- rep(1, length(genres))
         prop_fec <- 1
         prop_growth <- 1
-      } 
+      }
       
+      # --------------------------------------------------------------------
       # Effets retardés post-blanchissement
+      # Détection à partir de la moyenne des facteurs de survie.
+      # --------------------------------------------------------------------
+      
       if (t > 1) {
-        if (df_surv_blanchissement[t-1, i + 1] < 1) {
-          prop_fec <- prop_fec * rnorm(1, mean = prop_fec_params[2], sd = 0.01)
-          prop_growth <- prop_growth * rnorm(1, mean = prop_growth_params[2], sd = 0.01)
+        if (df_surv_genres[t - 1, i, length(genres) + 1] < 1) {
+          
+          prop_fec <- prop_fec * rnorm(
+            1,
+            mean = prop_fec_params[2],
+            sd = 0.1 * prop_fec_params[2]
+          )
+          
+          prop_growth <- prop_growth * rnorm(
+            1,
+            mean = prop_growth_params[2],
+            sd = 0.1 * prop_growth_params[2]
+          )
         }
       }
+      
       if (t > 2) {
-        if (df_surv_blanchissement[t-2, i + 1] < 1) {
-          prop_fec <- prop_fec * rnorm(1, mean = prop_fec_params[3], sd = 0.01)
-          prop_growth <- prop_growth * rnorm(1, mean = prop_growth_params[3], sd = 0.01)
+        if (df_surv_genres[t - 2, i, length(genres) + 1] < 1) {
+          
+          prop_fec <- prop_fec * rnorm(
+            1,
+            mean = prop_fec_params[3],
+            sd = 0.1 * prop_fec_params[3]
+          )
+          
+          prop_growth <- prop_growth * rnorm(
+            1,
+            mean = prop_growth_params[3],
+            sd = 0.1 * prop_growth_params[3]
+          )
         }
       }
-      if (t > 3) {
-        if (df_surv_blanchissement[t-3, i + 1] < 1) {
-          prop_fec <- prop_fec * rnorm(1, mean = prop_fec_params[4], sd = 0.01)
-          prop_growth <- prop_growth * rnorm(1, mean = prop_growth_params[4], sd = 0.01)
-        }
-      }
+      
+      # --------------------------------------------------------------------
+      # Enregistrement des facteurs et des événements
+      # --------------------------------------------------------------------
       
       df_blanchissement[t, i + 1] <- blanchissement
-      df_surv_blanchissement[t, i + 1] <- mean(facteur_blanchiment)
+      
       df_prop_fec[t, i + 1] <- prop_fec
       df_prop_growth[t, i + 1] <- prop_growth
       
+      # Facteurs de survie individuels par genre
+      df_surv_genres[t, i, 1:length(genres)] <- facteur_blanchiment
+      
+      # Moyenne des facteurs de survie des genres
+      df_surv_genres[t, i, length(genres) + 1] <-
+        mean(facteur_blanchiment)
+      
+      # ====================================================================
+      # SURVIE
+      # ====================================================================
+      
       for (g in 1:length(genres)) {
-        ## Survie
-        survies <- calc_survie(z = z,
-                               LE = rnorm(1, mean = surv_params[[i]][[g]][["LE"]], sd = 1),
-                               s_z = surv_params[[i]][[g]][["s_z"]])
         
-        survie_ajustee <- survies * facteur_blanchiment[g] 
-        traj[[i]][[g]][t, ] <- traj[[i]][[g]][t-1, ] * survie_ajustee
+        survies <- calc_survie(
+          z = z,
+          LE = rnorm(
+            1,
+            mean = surv_params[[i]][[g]][["LE"]],
+            sd = 0.1 * surv_params[[i]][[g]][["LE"]]
+          ),
+          s_z = surv_params[[i]][[g]][["s_z"]]
+        )
+        
+        survie_ajustee <- survies * facteur_blanchiment[g]
+        
+        traj[[i]][[g]][t, ] <-
+          traj[[i]][[g]][t - 1, ] * survie_ajustee
       }
       
-      ## Croissance
-      surface_totale_occupee <- sum(sapply(1:length(populations[[i]]), function(genre) {
-        sum(traj[[i]][[genre]][t, ] * Taille_reelle)
-      }))
+      # ====================================================================
+      # CROISSANCE
+      # ====================================================================
+      
+      surface_totale_occupee <- sum(
+        sapply(1:length(populations[[i]]), function(genre) {
+          sum(traj[[i]][[genre]][t, ] * Taille_reelle)
+        })
+      )
       
       for (g in 1:length(genres)) {
+        
         params <- grow_params[[i]][[g]]
         
         G_dyn <- construire_matrice_croissance(
-          z = z, mesh = mesh, L = L, U = U, dz = dz,
-          perte = rnorm(1, mean = params["perte"], sd = 0.01), 
-          dr = rnorm(1, mean = params["dr"], sd = 0.01)*df_prop_growth[t, i + 1], 
-          g_sd = params["g_sd"],
+          z = z,
+          mesh = mesh,
+          L = L,
+          U = U,
+          dz = dz,
+          
+          perte = rnorm(
+            1,
+            mean = params["perte"],
+            sd = 0.1 * params["perte"]
+          ),
+          
+          dr = rnorm(
+            1,
+            mean = params["dr"],
+            sd = 0.1 * params["dr"]
+          ) * df_prop_growth[t, i + 1],
+          
           surface_totale_occupee = surface_totale_occupee,
           surface_max = surface_max[i]
         )
         
-        traj[[i]][[g]][t, ] <- G_dyn %*% traj[[i]][[g]][t, ]
+        traj[[i]][[g]][t, ] <-
+          G_dyn %*% traj[[i]][[g]][t, ]
       }
     }
     
     traj_temp <- traj
     
-    ## Recrutement
+    # ======================================================================
+    # RECRUTEMENT
+    # ======================================================================
+    
     for (i in 1:length(populations)) {
+      
       for (g in 1:length(genres)) {
+        
         params <- recru_params[[g]]
-        dist_recrues <- dnorm(z, mean = params["recr_zmean"], sd = params["recr_zsd"])
+        
+        dist_recrues <- dnorm(
+          z,
+          mean = params["recr_zmean"],
+          sd = params["recr_zsd"]
+        )
+        
         dist_recrues <- dist_recrues / sum(dist_recrues)
+        
         prop_fec_local <- df_prop_fec[t, i + 1]
         
+        # ------------------------------------------------------------------
+        # RECRUTEMENT LOCAL
+        # ------------------------------------------------------------------
+        
         recrut_local <- recrutement_surface_max(
-          pop_source = traj_temp[[i]][[g]][t, ], 
-          pop_cible = traj[[i]][[g]][t, ], 
-          z=z,                 
-          Taille_reelle = Taille_reelle, 
-          fecondite = rnorm(1, mean = params["fec_base"], sd = 5) * prop_fec_local,
-          prop_fixation = rnorm(1, mean = params["prop_fixation"], sd = 0.005),              
-          surface_max_cible = surface_max[i], 
-          coef_dispersion = c_matrix[i, i], 
+          pop_source = traj_temp[[i]][[g]][t, ],
+          pop_cible = traj[[i]][[g]][t, ],
+          z = z,
+          Taille_reelle = Taille_reelle,
+          
+          fecondite = rnorm(
+            1,
+            mean = params["fec_base"],
+            sd = 0.1 * params["fec_base"]
+          ) * prop_fec_local,
+          
+          prop_fixation = rnorm(
+            1,
+            mean = params["prop_fixation"],
+            sd = 0.1 * params["prop_fixation"]
+          ),
+          
+          surface_max_cible = surface_max[i],
+          coef_dispersion = c_matrix[i, i],
           recr_zmean = params["recr_zmean"],
           dist_recrues = dist_recrues,
           taille_maturite = params["taille_maturite"]
         )
-        traj[[i]][[g]][t, ] <- traj[[i]][[g]][t, ] + recrut_local
+        
+        traj[[i]][[g]][t, ] <-
+          traj[[i]][[g]][t, ] + recrut_local
+        
+        # Enregistrement du recrutement local
+        recrutement_local[t, i, g] <- sum(recrut_local)
+        
+        # ------------------------------------------------------------------
+        # RECRUTEMENT EXTERNE
+        # ------------------------------------------------------------------
         
         for (j in 1:length(populations)) {
+          
           if (i != j && c_matrix[j, i] > 0) {
+            
             prop_fec_source <- df_prop_fec[t, j + 1]
             
             recrut_externe <- recrutement_surface_max(
-              pop_source = traj_temp[[j]][[g]][t, ], 
+              pop_source = traj_temp[[j]][[g]][t, ],
               pop_cible = traj[[i]][[g]][t, ],
-              z=z,
-              Taille_reelle = Taille_reelle, 
-              fecondite = rnorm(1, mean = params["fec_base"], sd = 5) * prop_fec_source, 
-              prop_fixation = rnorm(1, mean = params["prop_fixation"], sd = 0.005),          
-              surface_max_cible = surface_max[i], 
-              coef_dispersion = c_matrix[j, i], 
+              z = z,
+              Taille_reelle = Taille_reelle,
+              
+              fecondite = rnorm(
+                1,
+                mean = params["fec_base"],
+                sd = 0.1 * params["fec_base"]
+              ) * prop_fec_source,
+              
+              prop_fixation = rnorm(
+                1,
+                mean = params["prop_fixation"],
+                sd = 0.1 * params["prop_fixation"]
+              ),
+              
+              surface_max_cible = surface_max[i],
+              coef_dispersion = c_matrix[j, i],
               recr_zmean = params["recr_zmean"],
               dist_recrues = dist_recrues,
               taille_maturite = params["taille_maturite"]
             )
-            traj[[i]][[g]][t, ] <- traj[[i]][[g]][t, ] + recrut_externe
+            
+            traj[[i]][[g]][t, ] <-
+              traj[[i]][[g]][t, ] + recrut_externe
+            
+            # Enregistrement du recrutement externe total
+            recrutement_externe[t, i, g] <-
+              recrutement_externe[t, i, g] + sum(recrut_externe)
+            
+            # Enregistrement de la communauté source
+            recrutement_par_source[t, i, g, j] <-
+              sum(recrut_externe)
           }
         }
+        
         traj[[i]][[g]][t, ][traj[[i]][[g]][t, ] < 0] <- 0
       }
     }
     
-    # Plafond strict : Mortalité par compétition spatiale
+    # ======================================================================
+    # PLAFOND STRICT : MORTALITÉ PAR COMPÉTITION SPATIALE
+    # ======================================================================
+    
     for (i in 1:length(populations)) {
-      surface_finale <- sum(sapply(1:length(genres), function(g) {
-        sum(traj[[i]][[g]][t, ] * Taille_reelle)
-      }))
+      
+      surface_finale <- sum(
+        sapply(1:length(genres), function(g) {
+          sum(traj[[i]][[g]][t, ] * Taille_reelle)
+        })
+      )
       
       if (surface_finale > surface_max[i]) {
+        
         ratio_ajustement <- surface_max[i] / surface_finale
+        
         for (g in 1:length(genres)) {
-          traj[[i]][[g]][t, ] <- traj[[i]][[g]][t, ] * ratio_ajustement
+          traj[[i]][[g]][t, ] <-
+            traj[[i]][[g]][t, ] * ratio_ajustement
         }
       }
     }
   }
   
-  # --- Extraction uniquement des années post-burn-in ---
+  # ========================================================================
+  # EXTRACTION UNIQUEMENT DES ANNÉES POST-BURN-IN
+  # ========================================================================
+  
   idx_post_burnin <- (burn_in + 1):annees_totales
   
   traj_filtre <- list()
+  
   for (i in 1:length(populations)) {
     traj_filtre[[i]] <- list()
+    
     for (g in 1:length(genres)) {
-      traj_filtre[[i]][[g]] <- traj[[i]][[g]][idx_post_burnin, ]
+      traj_filtre[[i]][[g]] <-
+        traj[[i]][[g]][idx_post_burnin, ]
     }
   }
   
   df_blanchissement_f <- df_blanchissement[idx_post_burnin, ]
-  df_surv_blanchissement_f <- df_surv_blanchissement[idx_post_burnin, ]
   df_prop_fec_f <- df_prop_fec[idx_post_burnin, ]
   df_prop_growth_f <- df_prop_growth[idx_post_burnin, ]
   
   df_blanchissement_f$année <- 1:annees
-  df_surv_blanchissement_f$année <- 1:annees
   df_prop_fec_f$année <- 1:annees
   df_prop_growth_f$année <- 1:annees
   
+  # Extraction des facteurs de survie par genre et de leur moyenne
+  
+  df_surv_genres_f <- df_surv_genres[
+    idx_post_burnin, , ,
+    drop = FALSE
+  ]
+  
+  # Extraction des recrutements
+  
+  recrutement_local_f <- recrutement_local[
+    idx_post_burnin, , ,
+    drop = FALSE
+  ]
+  
+  recrutement_externe_f <- recrutement_externe[
+    idx_post_burnin, , ,
+    drop = FALSE
+  ]
+  
+  recrutement_par_source_f <- recrutement_par_source[
+    idx_post_burnin, , , ,
+    drop = FALSE
+  ]
+  
+  # ========================================================================
+  # STOCKAGE DES RÉSULTATS
+  # ========================================================================
+  
   traj_blanchissment <- traj_filtre
+  
   episode_blanchissement <- list(
-    "evenement_blanchissement" = df_blanchissement_f,
-    "taux_survie_blanchissement" = df_surv_blanchissement_f,
-    "effet_blanchissement_fecondation" = df_prop_fec_f,
-    "effet_blanchissement_growth" = df_prop_growth_f
+    evenement_blanchissement = df_blanchissement_f,
+    taux_survie_blanchissement = df_surv_genres_f,
+    effet_blanchissement_fecondation = df_prop_fec_f,
+    effet_blanchissement_growth = df_prop_growth_f
+  )
+  
+  recrutements <- list(
+    local = recrutement_local_f,
+    externe = recrutement_externe_f,
+    par_source = recrutement_par_source_f
   )
   
   return(list(
     traj_blanchissment = traj_blanchissment,
-    episode_blanchissement = episode_blanchissement
+    episode_blanchissement = episode_blanchissement,
+    recrutements = recrutements
   ))
 }
